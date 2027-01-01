@@ -18,6 +18,7 @@ import {
   tvPlayInfo,
   tvSearch,
   tvSubjectDetail,
+  tvSubjectGet,
 } from './moviebox.js';
 import {
   decodeHtmlEntities,
@@ -501,6 +502,18 @@ export async function getMovieDetail(id: string): Promise<CatalogItem | null> {
   const cached = detailCache.get<CatalogItem>(cacheKey);
   if (cached) return cached;
 
+  // MovieBox-native numeric subjectId: fetch directly from MovieBox TV API (fast & complete)
+  if (/^\d{10,}$/.test(cleanId)) {
+    const raw = await tvSubjectGet(cleanId);
+    if (raw) {
+      const mapped = mapMovieBoxItemToCatalog(raw);
+      if (mapped) {
+        detailCache.set(cacheKey, mapped, TTL.DETAIL_MS);
+        return mapped;
+      }
+    }
+  }
+
   try {
     const { status, data: json } = await fetchJsonWithTimeout<{ movie?: RawViralTryItem } & RawViralTryItem>(
       `${VIRALTRY_BASE}/api/catalog/movie/${encodeURIComponent(cleanId)}`,
@@ -973,6 +986,7 @@ export async function resolvePlay(params: {
   const episode = isSeries ? Math.max(1, params.episode ?? 1) : 0;
 
   let catalog: CatalogItem | null = null;
+  let episodeTitle: string | null = null;
   let searchTitle = (params.title || '').trim();
   const explicitSid = (params.subjectId || '').trim();
 
@@ -1002,6 +1016,9 @@ export async function resolvePlay(params: {
         source: detail.source,
         fallback: detail.fallback,
       };
+      const seasonObj = detail.seasons.find((s) => s.season === season);
+      const epObj = seasonObj?.episodes.find((e) => e.episode === episode);
+      if (epObj?.title) episodeTitle = epObj.title;
       if (!searchTitle) searchTitle = detail.title;
     }
   }
@@ -1113,6 +1130,27 @@ export async function resolvePlay(params: {
     }
   }
 
+  // Hydrate catalog metadata if we resolved a MovieBox subjectId and catalog is still missing
+  if (!catalog && resolvedSubjectId && /^\d{10,}$/.test(resolvedSubjectId)) {
+    const raw = await tvSubjectGet(resolvedSubjectId);
+    if (raw) {
+      catalog = mapMovieBoxItemToCatalog(raw);
+    }
+  }
+
+  // Ensure availableLanguages includes resolvedSubjectId when dub-info returned items or fallback label
+  const matchedActiveDub = availableLanguages.find((d) => d.subjectId === resolvedSubjectId);
+  if (matchedActiveDub?.lanName) {
+    resolvedLanguage = matchedActiveDub.lanName;
+  } else if (catalog?.title) {
+    const bracketLang = (catalog.title.match(/\[([^\]]+)\]/g) || [])
+      .map((m) => m.slice(1, -1).trim())
+      .find((t) => /hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|spanish|korean|japanese|chinese|arabic|french/i.test(t));
+    if (bracketLang && resolvedLanguage === 'Original') {
+      resolvedLanguage = bracketLang;
+    }
+  }
+
   const captions =
     resolvedSubjectId && resolvedStreams.length > 0
       ? await tvExtCaptions(resolvedSubjectId, resolvedStreams)
@@ -1128,6 +1166,7 @@ export async function resolvePlay(params: {
     captions,
     season: isSeries ? season : undefined,
     episode: isSeries ? episode : undefined,
+    episodeTitle,
   };
 }
 

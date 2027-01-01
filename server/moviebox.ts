@@ -366,13 +366,22 @@ export async function tvSubjectDetail(subjectId: string): Promise<SeriesDetailRe
   const sid = subjectId.trim();
   if (!sid) return null;
 
-  const [subject, seasons] = await Promise.all([tvSubjectGet(sid), tvSeasonInfo(sid)]);
+  const [subject, seasons, dubs] = await Promise.all([
+    tvSubjectGet(sid),
+    tvSeasonInfo(sid),
+    tvDubInfo(sid),
+  ]);
   if (!subject && seasons.length === 0) return null;
 
   const title = decodeHtmlEntities(subject?.title || 'Untitled Series');
   const coverUrl = normalizeImageUrl(subject?.cover?.url) ?? normalizeImageUrl(subject?.cover?.thumbnail);
   const genre = subject?.genre ? decodeHtmlEntities(subject.genre) : null;
   const country = subject?.countryName ? decodeHtmlEntities(subject.countryName) : null;
+  const matchedDub = dubs.find((d) => d.subjectId === sid);
+  const bracketLang = (title.match(/\[([^\]]+)\]/g) || [])
+    .map((m) => m.slice(1, -1).trim())
+    .find((t) => /hindi|english|tamil|telugu|malayalam|kannada|bengali|bangla|punjabi|spanish|korean|japanese|chinese|arabic|french/i.test(t));
+  const language = matchedDub?.lanName || bracketLang || null;
 
   const populatedSeasons: SeasonInfo[] =
     seasons.length > 0
@@ -408,7 +417,7 @@ export async function tvSubjectDetail(subjectId: string): Promise<SeriesDetailRe
     year: extractYear(subject?.releaseDate),
     releaseDate: subject?.releaseDate || null,
     industry: inferIndustryFromCountry(country, genre),
-    language: null,
+    language,
     genre,
     rating: parseRating(subject?.imdbRatingValue),
     posterUrl: coverUrl,
@@ -429,6 +438,9 @@ interface RawPlayResource {
   duration?: number;
   format?: string;
   codecName?: string;
+  codec?: string;
+  se?: number;
+  ep?: number;
   signCookie?: string;
 }
 
@@ -460,11 +472,22 @@ function buildStreamProxyUrl(url: string, signCookie?: string | null): string {
   return `/api/stream?${params.toString()}`;
 }
 
-export function normalizeStreams(data: RawPlayInfoData | null | undefined): StreamSource[] {
+export function normalizeStreams(
+  data: RawPlayInfoData | null | undefined,
+  target?: { se?: number; ep?: number; isSeries?: boolean }
+): StreamSource[] {
   if (!data) return [];
 
   const mp4Map = new Map<string, StreamSource>();
   const dashMap = new Map<string, StreamSource>();
+
+  const matchesTargetEpisode = (item: RawPlayResource): boolean => {
+    if (!target?.isSeries || !target.se || !target.ep) return true;
+    const itemSe = typeof item.se === 'number' ? item.se : 0;
+    const itemEp = typeof item.ep === 'number' ? item.ep : 0;
+    if (itemSe === 0 && itemEp === 0) return true;
+    return itemSe === target.se && itemEp === target.ep;
+  };
 
   const registerMp4 = (item: RawPlayResource) => {
     const url = typeof item.url === 'string' ? item.url.trim() : '';
@@ -484,7 +507,7 @@ export function normalizeStreams(data: RawPlayInfoData | null | undefined): Stre
       resolution: res,
       sizeBytes: Number.isFinite(sizeBytes) && (sizeBytes ?? 0) > 0 ? sizeBytes : null,
       durationSec,
-      codec: item.codecName || null,
+      codec: (item.codecName || item.codec || '').trim().toLowerCase() || null,
       signCookie,
       resourceId: resourceId !== undefined && resourceId !== null ? String(resourceId) : null,
       needsProxy: true,
@@ -504,6 +527,7 @@ export function normalizeStreams(data: RawPlayInfoData | null | undefined): Stre
         ...existing,
         resolution: keepRes,
         quality: keepRes > 0 ? `${keepRes}p` : 'Auto',
+        codec: existing.codec ?? entry.codec,
         sizeBytes: existing.sizeBytes ?? entry.sizeBytes,
         durationSec: existing.durationSec ?? entry.durationSec,
         resourceId: existing.resourceId ?? entry.resourceId,
@@ -532,7 +556,7 @@ export function normalizeStreams(data: RawPlayInfoData | null | undefined): Stre
       resolution: res,
       sizeBytes: Number.isFinite(sizeBytes) && (sizeBytes ?? 0) > 0 ? sizeBytes : null,
       durationSec,
-      codec: item.codecName || null,
+      codec: (item.codecName || item.codec || '').trim().toLowerCase() || null,
       signCookie,
       resourceId: resourceId !== undefined && resourceId !== null ? String(resourceId) : null,
       needsProxy: true,
@@ -552,8 +576,15 @@ export function normalizeStreams(data: RawPlayInfoData | null | undefined): Stre
     }
   };
 
-  const resources = Array.isArray(data.resources) ? data.resources : [];
-  for (const r of resources) {
+  const allRaw = [
+    ...(Array.isArray(data.resources) ? data.resources : []),
+    ...(Array.isArray(data.streams) ? data.streams : []),
+  ];
+  const episodeMatched = allRaw.filter(matchesTargetEpisode);
+  // Use strict episode matches whenever any exist, otherwise keep raw entries (mini-series / se=0 ep=0)
+  const itemsToProcess = episodeMatched.length > 0 ? episodeMatched : allRaw;
+
+  for (const r of itemsToProcess) {
     const fmt = String(r.format || '').toUpperCase();
     const pathPart = stripUrlQuery(String(r.url || '')).toLowerCase();
     if (fmt === 'DASH' || pathPart.endsWith('.mpd')) {
@@ -563,28 +594,26 @@ export function normalizeStreams(data: RawPlayInfoData | null | undefined): Stre
     }
   }
 
-  const streams = Array.isArray(data.streams) ? data.streams : [];
-  for (const s of streams) {
-    const fmt = String(s.format || '').toUpperCase();
-    const pathPart = stripUrlQuery(String(s.url || '')).toLowerCase();
-    if (fmt === 'DASH' || pathPart.endsWith('.mpd')) {
-      registerDash(s);
-    } else {
-      registerMp4(s);
-    }
-  }
-
   const combined = [...mp4Map.values(), ...dashMap.values()];
 
+  const isHevc = (s: StreamSource) => {
+    const c = (s.codec || '').toLowerCase();
+    return c.includes('hevc') || c.includes('h265') || c.includes('hev1') || c.includes('hvc1');
+  };
+
   combined.sort((a, b) => {
-    // 1. Highest numeric resolution first
-    if (b.resolution !== a.resolution) return b.resolution - a.resolution;
-    // 2. At equal resolution, prefer progressive MP4 over DASH
+    // 1. Always prefer progressive MP4 over DASH so every desktop/mobile browser plays cleanly
     if (a.format !== b.format) return a.format === 'mp4' ? -1 : 1;
-    // 3. Longer duration
+    // 2. Prefer broadly compatible codecs (H.264) over HEVC/H.265
+    const aHevc = isHevc(a);
+    const bHevc = isHevc(b);
+    if (aHevc !== bHevc) return aHevc ? 1 : -1;
+    // 3. Highest numeric resolution first
+    if (b.resolution !== a.resolution) return b.resolution - a.resolution;
+    // 4. Longer duration
     const durDiff = (b.durationSec ?? 0) - (a.durationSec ?? 0);
     if (durDiff !== 0) return durDiff;
-    // 4. Larger size
+    // 5. Larger size
     return (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0);
   });
 
@@ -595,14 +624,15 @@ async function fetchPlayInfoVersion(
   versionPath: '/wefeed-tv-bff/subject/play-info' | '/wefeed-tv-bff/subject/play-info/v2',
   subjectId: string,
   se?: number,
-  ep?: number
+  ep?: number,
+  isSeries?: boolean
 ): Promise<StreamSource[]> {
   const params = new URLSearchParams({ subjectId });
   if (typeof se === 'number' && se > 0) params.set('se', String(se));
   if (typeof ep === 'number' && ep > 0) params.set('ep', String(ep));
 
   const data = await signedGet<RawPlayInfoData>(`${versionPath}?${params.toString()}`, 5000);
-  return normalizeStreams(data);
+  return normalizeStreams(data, { se, ep, isSeries });
 }
 
 export async function tvPlayInfo(
@@ -623,9 +653,9 @@ export async function tvPlayInfo(
 
   let streams: StreamSource[] = [];
 
-  // CRITICAL: Always try v1 FIRST! Only fall back to v2 if v1 returns zero resources.
+  // CRITICAL: Always try v1 FIRST! Only fall back to v2 if v1 returns zero resources (or only DASH streams).
   try {
-    streams = await fetchPlayInfoVersion('/wefeed-tv-bff/subject/play-info', sid, se, ep);
+    streams = await fetchPlayInfoVersion('/wefeed-tv-bff/subject/play-info', sid, se, ep, options.isSeries);
   } catch {
     streams = [];
   }
@@ -633,24 +663,42 @@ export async function tvPlayInfo(
   // Fallback for series S01E01 -> se=0, ep=0 (mini-series / single-part)
   if (streams.length === 0 && options.isSeries && se === 1 && ep === 1) {
     try {
-      streams = await fetchPlayInfoVersion('/wefeed-tv-bff/subject/play-info', sid, 0, 0);
+      streams = await fetchPlayInfoVersion('/wefeed-tv-bff/subject/play-info', sid, 0, 0, false);
     } catch {
       streams = [];
     }
   }
 
-  // Only fall back to v2 if v1 returned zero resources
-  if (streams.length === 0) {
+  // Fall back to v2 if v1 returned zero resources OR only DASH streams (so we can find an MP4 if available)
+  const hasMp4 = streams.some((s) => s.format === 'mp4');
+  if (!hasMp4) {
     try {
-      streams = await fetchPlayInfoVersion('/wefeed-tv-bff/subject/play-info/v2', sid, se, ep);
+      const v2Streams = await fetchPlayInfoVersion(
+        '/wefeed-tv-bff/subject/play-info/v2',
+        sid,
+        se,
+        ep,
+        options.isSeries
+      );
+      if (v2Streams.length > 0) {
+        const seenUrls = new Set(streams.map((s) => stripUrlQuery(s.url)));
+        streams = [
+          ...streams,
+          ...v2Streams.filter((s) => !seenUrls.has(stripUrlQuery(s.url))),
+        ];
+        streams.sort((a, b) => {
+          if (a.format !== b.format) return a.format === 'mp4' ? -1 : 1;
+          return b.resolution - a.resolution;
+        });
+      }
     } catch {
-      streams = [];
+      // keep existing v1 streams if any
     }
   }
 
   if (streams.length === 0 && options.isSeries && se === 1 && ep === 1) {
     try {
-      streams = await fetchPlayInfoVersion('/wefeed-tv-bff/subject/play-info/v2', sid, 0, 0);
+      streams = await fetchPlayInfoVersion('/wefeed-tv-bff/subject/play-info/v2', sid, 0, 0, false);
     } catch {
       streams = [];
     }

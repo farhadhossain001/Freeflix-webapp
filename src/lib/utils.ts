@@ -125,33 +125,54 @@ export function srtToVttClient(text: string): string {
   )}`;
 }
 
+function isHevcStream(s: StreamSource): boolean {
+  const c = (s.codec || '').toLowerCase();
+  return c.includes('hevc') || c.includes('h265') || c.includes('hev1') || c.includes('hvc1');
+}
+
 export function selectPreferredStream(
   streams: StreamSource[],
   pref: PreferredQuality
 ): StreamSource | null {
   if (streams.length === 0) return null;
+
+  // Prefer progressive MP4 (and non-HEVC) whenever available so desktop & mobile browsers play reliably
+  const mp4NonHevc = streams.filter((s) => s.format === 'mp4' && !isHevcStream(s));
+  const mp4Any = streams.filter((s) => s.format === 'mp4');
+  const pool = mp4NonHevc.length > 0 ? mp4NonHevc : mp4Any.length > 0 ? mp4Any : streams;
+
   if (pref === 'auto') {
-    // Default ranking already puts highest resolution (preferring MP4 at equal res) first
-    return streams[0];
+    return [...pool].sort((a, b) => b.resolution - a.resolution)[0];
   }
   const target = Number(pref);
-  // 1. Exact match (prefer MP4)
-  const exact = streams.find((s) => s.resolution === target);
+  // 1. Exact match inside browser-safe pool
+  const exact = pool.find((s) => s.resolution === target);
   if (exact) return exact;
 
-  // 2. Nearest lower resolution
-  const lower = streams
+  // 2. Nearest lower resolution inside pool
+  const lower = pool
     .filter((s) => s.resolution > 0 && s.resolution < target)
     .sort((a, b) => b.resolution - a.resolution);
   if (lower.length > 0) return lower[0];
 
-  // 3. Nearest higher resolution
-  const higher = streams
+  // 3. Nearest higher resolution inside pool
+  const higher = pool
     .filter((s) => s.resolution > target)
     .sort((a, b) => a.resolution - b.resolution);
   if (higher.length > 0) return higher[0];
 
-  return streams[0];
+  return pool[0];
+}
+
+export function formatDubLabel(lanName: string, original?: boolean): string {
+  const clean = (lanName || '').trim();
+  if (!clean) return original ? 'Original Audio' : 'Audio';
+  const stripped = clean.replace(/\s+dub$/i, '').trim();
+  const base = stripped || clean;
+  if (original && !/original/i.test(base)) {
+    return `${base} (Original)`;
+  }
+  return base;
 }
 
 export function formatEpCode(season: number, episode: number): string {
