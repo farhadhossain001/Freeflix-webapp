@@ -205,6 +205,43 @@ export function createApiApp(): express.Express {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
 
+  // Restore original /api/* path when Vercel rewrites /api/(.*) -> /api/index.js?__ff_path=/api/$1
+  app.use((req, _res, next) => {
+    try {
+      const parsed = new URL(req.url, 'http://localhost');
+      const ffPath = parsed.searchParams.get('__ff_path');
+      let restoredPath: string | null = null;
+
+      if (ffPath && ffPath.startsWith('/api/')) {
+        restoredPath = ffPath;
+        parsed.searchParams.delete('__ff_path');
+      } else if (parsed.pathname === '/api/index.js' || parsed.pathname === '/api/index') {
+        const hdrPath =
+          req.headers['x-vercel-original-path'] ||
+          req.headers['x-invoke-path'] ||
+          req.headers['x-matched-path'];
+        const candidate = Array.isArray(hdrPath) ? hdrPath[0] : hdrPath;
+        if (
+          typeof candidate === 'string' &&
+          candidate.startsWith('/api/') &&
+          candidate !== '/api/index.js' &&
+          candidate !== '/api/index'
+        ) {
+          restoredPath = candidate.split('?')[0];
+        }
+      }
+
+      if (restoredPath) {
+        const qs = parsed.searchParams.toString();
+        req.url = `${restoredPath}${qs ? `?${qs}` : ''}`;
+        req.originalUrl = req.url;
+      }
+    } catch {
+      // Leave req.url untouched on malformed input
+    }
+    next();
+  });
+
   app.get('/api/facets', async (_req, res) => {
     try {
       const industries = await getFacets();
@@ -425,6 +462,13 @@ export function createApiApp(): express.Express {
     clearAllCaches();
     resetCircuitBreakers();
     res.json({ ok: true, message: 'Server caches cleared' });
+  });
+
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      error: 'API route not found',
+      path: req.path,
+    });
   });
 
   return app;
