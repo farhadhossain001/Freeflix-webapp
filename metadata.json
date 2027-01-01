@@ -1,0 +1,6 @@
+{
+  "name": "FREEFLIX",
+  "description": "Watch trending movies and series with adaptive HD streaming, multi-audio dubs, and subtitles in a dark cinema interface.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

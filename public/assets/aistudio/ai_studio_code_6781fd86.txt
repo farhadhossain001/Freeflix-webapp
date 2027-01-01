@@ -1,0 +1,357 @@
+# MASTER PROMPT: Build the FREEFLIX Web App (Exact 1:1 Port of the Android App)
+
+Build a production-grade, responsive, mobile-first dark cinema streaming web application called **FREEFLIX** that replicates every feature, screen, API integration, signing algorithm, fallback mechanism, caching strategy, player design, and visual token specified below.
+
+> **CRITICAL ARCHITECTURE REQUIREMENT (Browser CORS & Headers):**
+> Browsers cannot send custom `User-Agent` headers or make cross-origin requests directly to `tv.aoneroom.com` or `movies.viraltry.com`.
+> Implement a **thin server-side API layer** (e.g., Next.js App Router API routes, Express/Fastify, or Vite server endpoints) that performs all upstream fetches, request signing, HTML flight parsing, caching, and optional subtitle/DASH proxying. The frontend calls ONLY your own `/api/*` endpoints.
+>
+> **NO MOCK DATA.** All catalog items, search results, series/seasons/episodes, streams, audio dubs, and subtitles must come live from the upstream sources below.
+
+---
+
+## 1. Recommended Tech Stack (Web)
+- **Framework:** Next.js (App Router, TypeScript) or React + Vite + Express backend (TypeScript).
+- **Styling:** Tailwind CSS with CSS custom properties matching the exact design tokens in Section 2.
+- **Typography:** Google Fonts **`Outfit`** (headings, logo, rank numbers, titles) and **`Plus Jakarta Sans`** (body, metadata, chips, buttons).
+- **Icons:** `lucide-react` (clean thin/filled icons matching Material Symbols style).
+- **Video Playback:** Native HTML5 `<video>` for progressive MP4 streams + **`dash.js`** (or `shaka-player`) for adaptive DASH (`.mpd`) streams. Convert `.srt` subtitles to WebVTT on the fly so `<track>` works reliably in all browsers.
+- **State / Caching:** React Query (`@tanstack/react-query`) or lightweight custom hooks on client + in-memory TTL/LRU cache on server.
+- **Persistence:** `localStorage` for user preferences (`subtitlesEnabled`, `preferredQuality`).
+
+---
+
+## 2. Exact Brand Identity & Design System
+
+### Colors (Obsidian & Emerald-Mint Cinema Palette)
+- Background (Obsidian): `#0A0D10`
+- Logo Badge Background: `#090E12`
+- Surface Slate (cards, bottom nav base): `#13171D`
+- Settings Card Surface: `#14181F`
+- Surface Elevated (containers, hero mini card): `#1A2029`
+- Surface Highlight (hover/selected): `#232B36`
+- Subtle Outline / Border: `#28313E` (and `rgba(255,255,255,0.06)` dividers inside Settings cards)
+- **Primary Accent (Emerald Mint):** `#00E084`
+- Primary Dark: `#00B86B`
+- Primary Container: `#0A3323`
+- On Primary: `#041A11`
+- Secondary Accent (Amber / Ratings star): `#F59E0B` (container `#382408`, on-amber `#1A1103`)
+- Flame Accent (Trending/Hot icons): `#FF5A4E`
+- Text Primary: `#F5F7FA`
+- Text Secondary: `#9AA3B2`
+- Text Muted: `#6B7382`
+- Error Red: `#FB7185` (container `#3F121D`)
+- Success Green: `#00E084`
+- Search Rank Badges: Rank 1 = Pink, Rank 2 = Orange, Rank 3 = Gold, Rank 4+ = Slate.
+- Loading Shimmer Skeletons (green-tinted): Base `#0F1916`, Highlight `#1A312A`.
+- Poster Fallback Placeholder: Sleek 3:4 dark emerald diagonal light-beam graphic on `#090E12`.
+
+### App Logo
+- Rounded square icon badge (`#090E12` background, subtle emerald border `rgba(0,224,132,0.26)`) featuring a bold geometric **"F"** / cinema play mark with an emerald gradient (`#34F5A4` → `#00E084` → `#009E5C`). Use the exact same mark for favicon, PWA icon, and Home top bar logo.
+
+### Typography Scale
+- **Display / Hero / Rank Numbers:** `Outfit`, ExtraBold/Bold (rank numbers 44px oversized with drop shadow).
+- **Section Titles:** `Outfit`, 18px Bold.
+- **Card / Modal Titles:** `Outfit` or `Plus Jakarta Sans`, 14–16px SemiBold.
+- **Body / Meta:** `Plus Jakarta Sans`, 12–15px Regular/Medium.
+- **Badges / Micro Labels:** `Plus Jakarta Sans`, 9–11px Bold/SemiBold.
+
+### Responsive Layout & Accessibility
+- **Mobile (<768px):** Sticky bottom navigation bar with **Home** (`/`), **Movies** (`/browse?tab=movies`), **Series** (`/browse?tab=series`), and **Search** (`/search`) — visible on Home and Browse pages; hidden on Player, Series Detail, Search, and Settings.
+- **Desktop / Tablet (≥768px):** Switch bottom bar to a clean top navbar or sleek left navigation rail (`Home`, `Movies`, `Series`, `Search`, plus Settings gear). Constrain long forms/settings to `max-w-[600px]` centered; expand carousels and browse grids smoothly (e.g., 3 cols mobile, 4–5 cols tablet, 6–7 cols desktop).
+- Minimum interactive touch target: `48×48px` on mobile.
+- Smooth `180ms` crossfade on images, ripple/hover states, and keyboard navigation (`Escape` closes dialogs/menus, `/` focuses search, `Space`/`ArrowLeft`/`ArrowRight`/`M`/`F` control the player).
+
+---
+
+## 3. Data Sources & Backend API Architecture
+
+FREEFLIX aggregates **two live upstream sources** with **zero external database required**:
+1. **ViralTry Catalog (`https://movies.viraltry.com`)** — primary catalog metadata, browsing, industry lists, series pages.
+2. **MovieBox / OnStream TV (`https://tv.aoneroom.com`)** — signed API used for:
+   - Fast reliable **fallback catalog** when ViralTry times out or returns 5xx/empty.
+   - **Live search autocomplete suggestions** & fallback search.
+   - **Series season & episode lists** (`season-info` + `subject/get`).
+   - **All playable MP4 & DASH video streams** (`play-info`), **multi-audio dubs** (`dub-info`), and **subtitles/captions** (`ext-captions`).
+
+### 3.1 Exact MovieBox TV Request Signing Algorithm (HMAC-MD5 v2)
+Every `GET` request to `https://tv.aoneroom.com` must include these signed headers:
+
+- **Base URL:** `https://tv.aoneroom.com`
+- **Base64 Sign Key:** `76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O`
+- **Signature Version:** `2`
+- **User-Agent:**
+  `com.community.mbox.tv/50040016 (Linux; U; Android 12; en_US; sdk_google_atv_x86; Build/STTL.240412.001; Cronet/135.0.7012.3)`
+- **x-client-info (JSON string):**
+  `{"package_name":"com.community.mbox.tv","version_name":"1.1.10.0901.03","version_code":50040016,"os":"android","os_version":"12","install_ch":"official","install_store":"official","brand":"google","model":"sdk_google_atv_x86","system_language":"en","net":"NETWORK_WIFI","region":"US","timezone":"America/New_York","sp_code":"40401"}`
+
+**Signing steps for `(method = "GET", pathWithQuery, timestampMs = Date.now())`:**
+1. Build `sortedPath(pathWithQuery)`:
+   - Split at `?` into `path` and `query`.
+   - Split `query` by `&`, drop empty entries, URL-decode each `key` and `value` (converting `+` to space), sort pairs lexicographically by `key` (`a.key.localeCompare(b.key)`), rejoin as `path?k1=v1&k2=v2`.
+   - If there is no `?`, return `pathWithQuery` unchanged.
+2. Build canonical string joined by `\n`:
+   ```
+   GET
+   application/json
+   application/json
+
+   <timestampMs>
+
+   <sortedPath(pathWithQuery)>
+   ```
+   *(Note: lines 4 and 6 are empty strings `""`.)*
+3. `keyBytes = Buffer.from(SIGN_KEY, "base64")`
+4. `signature = crypto.createHmac("md5", keyBytes).update(canonical, "utf8").digest("base64")`
+5. `reversedTs = String(timestampMs).split("").reverse().join("")`
+6. `tokenNonce = `${timestampMs},${md5Hex(reversedTs)}`` (lowercase hex MD5 of UTF-8 `reversedTs`)
+7. Send headers:
+   ```http
+   User-Agent: <TV_USER_AGENT>
+   Accept: application/json
+   Content-Type: application/json
+   x-client-token: <tokenNonce>
+   x-tr-signature: <timestampMs>|2|<signature>
+   x-client-info: <CLIENT_INFO_JSON>
+   x-client-status: 0
+   ```
+8. **Response envelope:** Valid responses return HTTP 200 and JSON `{ code: 0, data: { ... } }`. If `code !== 0`, non-2xx, or invalid JSON, treat as an error. Retry once after `150ms` on HTTP `408, 425, 429, 500, 502, 503, 504` or network errors.
+
+### 3.2 Exact MovieBox TV Endpoints
+1. **Search:** `GET /wefeed-tv-bff/search/result?keyword=...&page=1&perPage=30&subjectType=1|2`
+   - `subjectType`: `1` = Movie, `2` = Series, omit for All.
+   - Items in `data.items[]`: `subjectId`, `title`, `subjectType`, `releaseDate`, `detailPath`, `cover.url` (**WARNING: `cover.thumbnail` is a BlurHash string, NOT a URL — ignore it unless it's a valid HTTP URL!**), `description`, `countryName`, `genre`, `imdbRatingValue`, `duration` (seconds), `hasResource`, `totalEpisode`, `currentEpisode`, `isVip`.
+   - Pagination in `data.pager.hasMore`.
+   - Cache TTL: `30 minutes`.
+2. **Dub / Audio Language Info:** `GET /wefeed-tv-bff/subject/dub-info?subjectId=...`
+   - Returns `data.items[]`: `{ subjectId, lanName, lanCode, original }`.
+   - Cache TTL: `30 minutes`.
+3. **Series Subject Detail:** `GET /wefeed-tv-bff/subject/get?subjectId=...`
+   - Returns `subjectId`, `subjectType`, `title` (decode HTML entities!), `description`, `releaseDate`, `countryName`, `genre`, `imdbRatingValue`, `cover.url`.
+   - Cache TTL: `15 minutes`.
+4. **Series Season Info:** `GET /wefeed-tv-bff/subject/season-info?subjectId=...`
+   - Returns `data.seasons[]`: `{ se, maxEp, allEp[] }`. Sort ascending by `se`. If `allEp` is non-empty use it; otherwise generate `1..maxEp`.
+   - Cache TTL: `15 minutes`.
+5. **Playable Streams:** `GET /wefeed-tv-bff/subject/play-info?subjectId=...&se=...&ep=...`
+   - **CRITICAL:** Always omit `se`/`ep` (or pass 0) for movies. For series, pass `se` & `ep`. If `se=1, ep=1` returns empty resources, **fall back to `se=0, ep=0`** (some mini-series store single-part streams there).
+   - **CRITICAL — Always try v1 (`/wefeed-tv-bff/subject/play-info`) FIRST!** Only fall back to v2 (`/wefeed-tv-bff/subject/play-info/v2`) if v1 returns zero resources. v2 has a server-side bug where 720p/1080p entries reuse 360p/480p MP4 URLs and strip adaptive DASH streams.
+   - Cache TTL: **`45 seconds`** (signed CDN URLs expire!).
+6. **External Subtitles / Captions:** `GET /wefeed-tv-bff/subject/ext-captions?subjectId=...&resourceId=...`
+   - Iterate distinct `resourceId` values from non-DASH MP4 resources until captions are found.
+   - Filter valid `http(s)://` URLs; deduplicate by `${language.toLowerCase()}|${urlWithoutQuery}`; sort English (`en` / `English`) first, then alphabetically.
+   - Fields: `captionId`, `language`, `languageCode`, `url`, `format` (infer from URL extension if blank).
+   - Cache TTL: `30 minutes`.
+
+### 3.3 Stream Normalization & Ranking Rules
+From `play-info` response `data`:
+- Parse `data.resources[]` as **progressive MP4** and `data.streams[]` as **DASH (`.mpd`)** (or MP4 if format != `DASH` and path doesn't end with `.mpd`).
+- **MP4 Deduplication:** Key by URL base path (before `?`). If the same file path maps to two different quality labels (e.g., `480p` and `1080p`), keep the **LOWER** resolution label to prevent misleading fake HD labels.
+- **DASH Deduplication:** Key by URL base path. Prefer entries with a non-empty `signCookie` or higher max resolution. Label as `"${maxRes}p Adaptive"` (or `"Auto Adaptive"`).
+- **Sorting order:**
+  1. Highest numeric resolution first (e.g., 1080 > 720 > 480 > 360).
+  2. At equal max resolution, prefer **progressive MP4** over DASH (locked HD from frame 1 + universal decoding). If DASH has a strictly higher resolution (e.g., 1080p DASH vs 720p MP4), DASH ranks first.
+  3. Longer `duration`, then larger `sizeBytes`.
+- **Browser Proxy Note for Streams & Captions:**
+  - When streaming MP4/DASH/captions through your server proxy (optional or when `signCookie`/CORS requires it):
+    - Send a standard **browser `User-Agent`** (`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ...`).
+    - **Omit the `Referer` header** (CDNs return HTTP `429` when given a third-party `Referer`!).
+    - Forward `Range` request headers and `206 Partial Content` / `Content-Range` / `Accept-Ranges` response headers for instant seeking.
+    - Forward `Cookie: <signCookie>` if the stream specifies a `signCookie`.
+    - For `.srt` caption URLs, convert SRT timestamps (`00:00:01,000` → `00:00:01.000`), prepend `WEBVTT\n\n`, and serve as `text/vtt; charset=utf-8`.
+
+### 3.4 Exact ViralTry Catalog Client & Fallbacks
+- **Base URL:** `https://movies.viraltry.com`
+- **Page Size:** `30`
+- **Timeouts:** Short (`3s` connect, `4–5s` total call) so slow/down endpoints fall through quickly to MovieBox TV.
+- **Circuit Breakers:**
+  - `browseDisabledUntilMs` (`60s` cooldown on 408/429/5xx/network errors)
+  - `ssrDisabledUntilMs` (`45s` cooldown on 408/429/5xx/network errors)
+- **Movies (`getMovies(page, limit, query, industry, sort)`):**
+  1. Try JSON API (if browse circuit breaker closed): `GET /api/catalog/browse?q=&industry=&sort=&limit=30&offset=...`
+  2. Fall back to Next.js SSR HTML (if SSR circuit breaker closed): `GET /movies?q=&industry=&sort=&page=...` (`Accept: text/html`) and extract `self.__next_f.push([1,"..."])` flight payload using an O(N) balanced-bracket scanner (never backtracking regex) looking for `"initial":{"movies":[...]}` + `"total":N` + `"limit":N`.
+  3. Fall back to **MovieBox TV Search** (`subjectType = 1`) using smart fallback keywords (`fallbackKeywordsFor`):
+     - If `query` present → `[query]`
+     - `"bollywood"` → `["Hindi", "Bollywood"]`
+     - `"hollywood"` → `["Hollywood", "English"]`
+     - `"south indian"` → `["Telugu", "Tamil", "South Indian"]`
+     - `"tollywood"` → `["Telugu", "Tollywood"]`
+     - `"kollywood"` → `["Tamil", "Kollywood"]`
+     - `"malayalam"` → `["Malayalam"]`
+     - `"sandalwood"` → `["Kannada"]`
+     - `"anime"` → `["Anime", "Animation", "One Piece"]`
+     - `"korean"` → `["Korean", "Drama"]`
+     - `"bangla"/"bengali"` → `["Bangla", "Bengali"]`
+     - `"all"`/empty: use `prevYear` (`currentYear - 1`) and `prevPrevYear` (`currentYear - 2`) alongside `"action"`, `"thriller"`, `"drama"` (**avoid using `currentYear` alone on early calendar dates where it returns 0 items!**).
+- **Series (`getSeries(page, limit, query, industry, sort)`):**
+  1. If `industry === "South Indian"`: fetch and merge `["Tollywood", "Kollywood", "Malayalam", "Sandalwood"]` in parallel (ViralTry returns 0 for `"South Indian"` series directly).
+  2. Otherwise `GET /api/catalog/series?industry=...&sort=...` (returns up to 200 items in `{ series: [...] }`). Note: for unfiltered `"All"`, issue a single `GET /api/catalog/series?sort=...` call (do NOT storm all 13 industries).
+  3. Apply client/server token filtering if `query` is provided.
+  4. If empty or error, fall back to MovieBox TV Search (`subjectType = 2`) with `fallbackKeywordsFor`.
+- **Movie Detail:** `GET /api/catalog/movie/{id}` (`Accept: application/json`).
+- **Series Detail:**
+  1. If item is MovieBox-native (`fallback === true` or `id === subjectId`), call MovieBox `tvSubjectDetail(subjectId)` (`subject/get` + `season-info`) directly.
+  2. Else try ViralTry SSR HTML `GET /series/{id}` and parse balanced JSON object `"series":{...,"seasons":[...]}` from Next.js flight payload.
+  3. If ViralTry fails or has no episodes, fall back to MovieBox TV `season-info` using `subjectId` or title lookup (`findSeriesSubjectIdByTitle`). Merge ViralTry metadata (title, poster, backdrop, overview, rating, industry, language, year) with MovieBox's season/episode list, and return `id = fallbackSid`.
+- **Facets:** `GET /api/catalog/facets` (default fallback list: `["All", "Anime", "Bollywood", "Chinese Cinema", "Hollywood", "International", "Kollywood", "Lollywood", "Malayalam", "Punjabi", "Sandalwood", "South Indian", "Tollywood"]`).
+- **Health Ping:** `GET /api/catalog/facets` (ViralTry) and `tvSearch("2025", page=1, perPage=1, subjectType=1)` (MovieBox).
+
+### 3.5 Title Matching & Scoring Algorithm (`mapTitle`)
+When resolving a ViralTry movie/series to a MovieBox `subjectId`:
+1. Strip HTML entities, `[brackets]`, `(parens)`, `S1-S2`, `Season 1` noise to create clean keywords: `[base, originalTitle, beforeColon, first5Words, first3Words]`.
+2. Search MovieBox with `subjectType = wantType` (1=Movie, 2=Series) first; if zero results, retry with no `subjectType`.
+3. Score every candidate:
+   - Exact `subjectType` match: `+60`, mismatch: `-50`
+   - Normalized title exact match: `+120`; substring match: `+70 * (minLen / maxLen)`; word-overlap Jaccard-style: `+45 * inter / max(a.size, b.size)`
+   - Release year diff: `0` → `+25`, `1` → `+10`, `2` → `+2`, `3+` → `-12`
+   - Language tag inside `[...]`/`(...)` matching item language code: `+20`, mismatch: `-25`
+   - Missing `hasResource`: `-15`; `isVip`: `-2`
+4. Take top 8 candidates (preferring type-matched), fetch `tvDubInfo` in parallel, pick best matching language subject (matching ISO code → original → fallbackId → first).
+5. Try each candidate's `subjectId` and all its `dubs` until `tvPlayInfo` returns non-empty resources.
+
+### 3.6 Multi-Audio Deduplication & Merging (`dedupeAndMergeMultiAudio`)
+Whenever returning catalog lists:
+- Detect audio languages from `item.language` and `[...]` / `(...)` tags in `item.title` (Hindi, English, Bengali/Bangla→Bengali, Tamil, Telugu, Malayalam, Kannada, Punjabi, Marathi, Gujarati, Urdu, Bhojpuri, Odia, Assamese, Korean, Japanese, Chinese, Spanish, French, German, Turkish, Arabic, Indonesian, Thai, Russian, Italian, Portuguese) plus hints (`multi audio`, `dual audio`, `multi lang`, `all audio`).
+- Group items by `${typeKey}|${normalizedBaseTitle}` (stripping tags and quality noise like `cam, hdrip, web-dl, bluray, 480p, 720p, 1080p, 4k, hevc, x264, x265, dubbed`).
+- Within each group, mark `isMultiAudio = true` if hint matched, >1 distinct language, or >1 distinct ID.
+- Choose the highest-scoring item (`+10` valid poster, `+4` valid backdrop, `+rating*0.5`, `-5` if title contains `CAM`).
+- **Crucial:** Preserve the first valid `posterUrl` and `backdropUrl` across the entire group so merging duplicates never drops a working image!
+- Strip redundant language brackets from the display title when merged across multiple languages.
+
+### 3.7 Resilient Image Loading & URL Normalization
+All posters and backdrops (`pbcdnw.aoneroom.com`, `pbcdn.aoneroom.com`) must pass through:
+- `normalizeImageUrl(raw)`:
+  - Trim whitespace; reject `""`, `"null"`, `"undefined"`.
+  - Prepend `https:` for `//...`, prepend `https://movies.viraltry.com` for `/...`.
+  - Upgrade `http://` → `https://`.
+  - Reject anything that does not start with `https://` or lacks a `.` (CRITICAL: cleanly drops MovieBox BlurHash strings like `"eYI4%{xt..."`!).
+- `ResilientPosterImage` component:
+  - Accepts `primaryUrl` and `fallbackUrl` (e.g., poster ↔ backdrop).
+  - If `primaryUrl` fails to load (`onError`), automatically switches to `fallbackUrl`; if both fail or are null, shows the emerald diagonal cinema placeholder image.
+  - Smooth `180ms` fade-in, `loading="lazy"` (except hero slide 0 which uses `fetchpriority="high"`), `decoding="async"`, `object-cover`.
+- Image proxy note: `pbcdnw.aoneroom.com` / `pbcdn.aoneroom.com` serve JPEG images over HTTPS with **no `Cache-Control` header** and work directly with a browser request (fast, 15–350ms).
+
+### 3.8 Your Backend `/api/*` Contract
+Expose these clean JSON endpoints:
+- `GET /api/movies?page=1&limit=30&q=&industry=All&sort=new|trending`
+- `GET /api/series?page=1&limit=30&q=&industry=All&sort=new|trending`
+- `GET /api/search/suggestions?q=...&limit=12` (queries MovieBox TV first for dubbed/localized variants, supplements with ViralTry movies)
+- `GET /api/series/[id]?subjectId=&title=` (returns `SeriesDetailResponse` with `seasons[].episodes[]`)
+- `GET /api/play?movieId=&seriesId=&season=&episode=&subjectId=&title=&fresh=0|1` (returns `PlayResponse`: `catalog`, `subjectId`, `language`, `availableLanguages`, `streams`, `stream`, `captions`)
+- `GET /api/captions?url=...` (optional proxy converting `.srt` → `text/vtt` with CORS enabled)
+- `GET /api/stream?url=...&cookie=...` (optional HTTP Range-forwarding proxy stripping `Referer` and forwarding `signCookie`)
+- `GET /api/health` (checks both ViralTry & MovieBox TV reachability)
+- `POST /api/cache/clear` (clears server-side TTL caches)
+
+---
+
+## 4. Exact Screens, Routing & User Flows
+
+### Routing
+- `/` — **Home Feed**
+- `/browse?tab=movies|series&industry=...&sort=new|trending&q=...` — **Movies & Series Infinite Grid**
+- `/search` — **Search**
+- `/series/[id]?subjectId=...&title=...` — **Series Detail (Seasons & Episodes)**
+- `/watch?movieId=&seriesId=&season=&episode=&subjectId=&title=&episodeTitle=` — **Video Player**
+- `/settings` — **Settings**
+
+> **CRITICAL SERIES ROUTING RULE:** Clicking ANY series card anywhere — Home, Category feeds, Browse, **and Search** (including MovieBox fallback items) — MUST ALWAYS open `/series/[id]` (never jump straight into the video player without season/episode selection).
+
+### 4.1 Home Feed (`/`)
+- **Floating Top Bar** over the hero backdrop:
+  - Rounded square emerald FREEFLIX logo badge.
+  - Translucent pill Search trigger bar (`"Search movies & series"` + emerald `"Search"` button) → navigates to `/search`.
+  - Settings gear icon button → navigates to `/settings`.
+- **12 Horizontal Top Category Tabs** with animated emerald bottom underline indicator:
+  `Trending`, `Movies`, `Series`, `Short TV`, `Kids`, `Music`, `Indian`, `Bangla`, `Anime`, `Bollywood`, `Hollywood`, `South Indian`.
+  - Cache **complete** tab payloads only (do not cache tabs missing expected sections so revisiting auto-retries).
+  - Non-Trending tabs render a tailored hero carousel + category carousels + 3-column bottom grid (`Latest Movies`, `Latest Series`, `Explore ...`).
+- **Trending (Default) Feed Layout:**
+  1. **Hero Banner Slider:** Full-bleed backdrop carousel (max 6 items with valid image URLs) with top/bottom obsidian fade scrims, continuous auto-slide every **5 seconds** (paused on pointer drag/hover), synced with an overlapping **Floating Mini Preview Card** containing a tall portrait poster popping above the card, title, type icon + `Year | Multi Audio / Industry`, and an **emerald circular Play button**.
+  2. **Trending Movies:** Filter chips (`All, Bollywood, Hollywood, South Indian, Anime`), `All >` link, horizontal row of up to 12 portrait poster cards (`2:3`) with oversized white rank numbers (`1..12` bottom-right), rating star badge (bottom-left when unranked), and `Multi Audio` (emerald-bordered pill) or language badge (top-right).
+  3. **Trending TV Series:** Filter chips (`All, Bollywood, Hollywood, Anime, South Indian`), `All >` link, horizontal row of series cards → opens `/series/[id]`.
+  4. **Visual Categories Strip:** Horizontal gradient-tinted backdrop tiles (`All Movies`, `All Series`, `Bollywood`, `Hollywood`, `South Indian`, `Anime`, `Tollywood`, `Punjabi`). Filter backdrop pool to items with valid normalized URLs only.
+  5. **Bollywood** (flame icon, `All >` switches top tab)
+  6. **Hollywood**
+  7. **South Indian** (flame icon)
+  8. **Anime & Animation**
+  9. **New Releases**
+- **Reliability & Skeletons:** Fetch all 7 Home slots in parallel; show green-tinted shimmer row skeletons while `isLoadingSections` is true; **automatically retry any empty slot once** so categories never silently disappear. Support pull-to-refresh / refresh action.
+
+### 4.2 Movies & Series Browse (`/browse`)
+- Toggle tabs for **Movies** and **Series**, inline search field, **Industry filter chips** (`DEFAULT_INDUSTRIES`), and **Sort chips** (`New`, `Trending`).
+- Responsive poster grid (3 columns on mobile, scaling up on desktop).
+- **Infinite Scrolling (no page buttons!):** Use an `IntersectionObserver` sentinel (triggering ~6 items before the bottom) to automatically call `loadNextPage()`. Append deduplicated items (`compositeKey`), maintain separate scroll positions and pagination slices per tab, reset on filter change, and show a clean `InfiniteScrollFooter` (spinner while loading more, retry button on error, subtle end-of-list indicator).
+
+### 4.3 Search (`/search`)
+Two-phase search UX:
+1. **Idle / Empty Query:**
+   - Top bar with back chevron, rounded search input (autofocused), clear `×` button.
+   - **Hot Search Chips** (derived dynamically from top trending movies/series titles; fallback: `Spider-Man, Avengers, Action, Bollywood, Anime, Thriller`).
+   - **Hot Ranking Tabs:** `Hot Movies`, `Hot Series`, `Bollywood`, `Hollywood`, `Anime`. Displays ranked poster list with color-coded corner rank badges (`1`=Pink, `2`=Orange, `3`=Gold, `4+`=Slate), metadata (`Year | Industry | Genre/Language`), rating, and circular play button.
+2. **Typing (Live Suggestions):**
+   - Debounce (`~250ms`) call to `/api/search/suggestions?q=...`.
+   - Render clean vertical list of clickable suggestion rows with leading search icon. Pressing Enter or clicking a suggestion submits the full search.
+3. **Submitted Results:**
+   - Fetch movies and series in parallel.
+   - Dynamic horizontal **Result Filter Tabs:** `All`, `Movies`, `Series`, plus auto-extracted **Genre** and **Language** tabs from the results.
+   - Compact result rows: `56×78` rounded poster, title (up to 2 lines), type icon + amber star rating + `Year | Industry | Genre/Language`, and right circular Play/Open button.
+
+### 4.4 Series Detail (`/series/[id]`)
+- Full-bleed backdrop hero with vertical gradient fade to `#0A0D10`.
+- Overlapping portrait poster (`2:3`), title, metadata (`Year • Language • Industry`), star rating, season/episode counts, synopsis overview.
+- Primary emerald **"Play S01E01"** (or first episode of selected season) button.
+- Horizontal **Season switcher chips** (`Season 1`, `Season 2`, …).
+- **Episode card list** for selected season: `16:10` thumbnail with `S01E01` corner badge, episode title, optional runtime, play icon. Clicking launches `/watch` passing `seriesId`, `season`, `episode`, `subjectId`, `title`, and `episodeTitle`.
+- Shows loading skeleton, clear error + Retry button.
+
+### 4.5 Video Player (`/watch`)
+Matches the modern minimal **emerald-themed** cinema player:
+- **Layout Modes:**
+  - **Inline Portrait Mode:** 16:9 top sticky video container + controls below (title, episode badge like `S01E02`, metadata, overview modal/drawer, action strip for **Episodes/Seasons**, **Languages**, **Subtitles**, **Quality**, **Speed**, **Details**, plus a **More Like This** recommendations grid below).
+  - **Fullscreen Landscape Mode** (via native Fullscreen API + Screen Orientation lock when supported):
+    - Top gradient bar: `< Back` | `Title` + `SxxExx • Episode Title` | `Mute/Unmute` toggle | `Settings Gear` (shows emerald dot when custom speed/subtitles/zoom/mute active).
+    - Left edge center: Circular translucent **Lock/Unlock Controls** button (`Locked • Tap to unlock` pill when locked).
+    - Center: Bold white **Play / Pause** button (hidden while buffering spinner displays).
+    - Bottom bar row 1: `Current Time` | **Sleek Emerald Seekbar** (buffered progress track + emerald active track + glowing draggable thumb + floating time preview bubble) | `Total / -Remaining Time` (tap to toggle!) | `Fullscreen Exit`.
+    - Bottom bar row 2 (right-aligned compact quick-action strip): **`Fit` (cycles `Fit → Zoom → Fill` with toast)** | **`Languages`** | **`Subtitles`** | **`1.0×`** | **`1080p ▾`** | **`Rotate` / `PiP`**.
+- **Gestures & Keyboard Shortcuts:**
+  - Single tap toggles overlay (auto-hides after ~3.5s while playing).
+  - Double-tap left (`-10s`) / right (`+10s`) with translucent arc ripple HUD.
+  - Touch vertical drag left edge = visual Brightness overlay HUD (CSS filter brightness); right edge = Volume HUD (emerald meter).
+  - Horizontal drag = seek preview pill (`+00:15 → 12:40`).
+  - Desktop shortcuts: `Space`/`K` play/pause, `ArrowLeft`/`ArrowRight` ±10s, `ArrowUp`/`ArrowDown` volume, `M` mute, `F` fullscreen, `C` captions, `Escape` exit menu/fullscreen.
+- **Clean Minimal Scrollable Menus (Modals):**
+  - Strictly constrained `max-h-[75vh] overflow-y-auto` so scrolling never breaks in landscape viewports! Dark `#14181F` surface, rounded-2xl, subtle border, emerald highlight + check icon on active item, circular close `×` button.
+  - **Languages / Audio Dubs:** Switches `subjectId`, re-resolves stream preserving `currentTime`, merges available dubs list so switching never erases other options.
+  - **Quality:** Lists all MP4 and adaptive DASH streams (showing badge for `MP4` vs `DASH Adaptive`, resolution, file size). Preserves `currentTime` on switch. Auto-selects user's `preferredQuality` from Settings on initial load (exact match → nearest lower/higher → highest).
+  - **Subtitles / Captions:** Lists `Off`, all remote tracks from `ext-captions` (auto-enabled if user toggled Subtitles ON in Settings), plus **"Load local subtitle (.srt / .vtt)"** file picker (`<input type="file" accept=".srt,.vtt">`) converted client-side to a Blob WebVTT URL!
+  - **Playback Speed:** `0.5×, 0.75×, 1.0×, 1.25×, 1.5×, 1.75×, 2.0×`.
+  - **Episodes & Seasons Picker (Series only):** Includes a **Season selector chip row** right inside the picker modal (both portrait & fullscreen!) so users can switch seasons and episodes without leaving the player.
+- **Automatic Recovery:**
+  - If playback encounters a media/network error (e.g., expired signed link), **automatically trigger ONE `fresh=true` re-resolve** preserving `lastKnownPositionMs`, showing `"Refreshing signed stream link…"`. If it fails again, show a clean error card with `"Retry"`.
+
+### 4.6 Settings (`/settings`)
+Clean minimal dark grouped cards (`#14181F`, `rounded-2xl`, subtle dividers, centered `max-w-[600px]`):
+- Top bar: `< Back` chevron + centered `"Settings"` title.
+- **Playback** section:
+  - **Subtitles** — custom animated emerald toggle switch (persists to `localStorage`, auto-enables English/first subtitle in player).
+  - **Preferred quality** — row showing current value (`Auto`, `1080P`, `720P`, `480P`, `360P`) + chevron → opens clean minimal quality picker dialog.
+- **Storage** section:
+  - **Clear image cache** — displays live approximate cache size (e.g., `24MB` via Cache API / Service Worker or `"Clear"`) and clears cached image responses on click.
+  - **Clear stream cache** — calls `POST /api/cache/clear` to wipe server-side catalog/stream/caption/dub caches and resets circuit breakers.
+- **About** section:
+  - **Version** — displays `1.0.0` (no chevron).
+- Floating bottom confirmation toast (`#19222B`, subtle emerald border, check icon) that auto-dismisses after `2.6s`.
+
+---
+
+## 5. Build Quality & Edge Cases Checklist
+- Never use `cover.thumbnail` unless validated as an `http(s)://` URL (it is a BlurHash string on MovieBox TV).
+- Never use `currentYear` as the sole MovieBox fallback keyword (causes empty results early in the year).
+- Never send a third-party `Referer` header when fetching/proxying CDN video streams (avoids HTTP 429).
+- Always prefer `play-info` v1 over v2.
+- Always guard `JSON.parse` / optional fields defensively; never crash on null/missing fields.
+- Keep `series` cards everywhere routing to `/series/[id]` so Season & Episode selection always works.
+- Ensure all fullscreen player menus scroll smoothly inside short landscape viewports.
+- Confirm the emerald `#00E084` accent color is consistent across Portrait Player, Landscape Player seekbar, switches, active tabs, logo, loading shimmer, and placeholder artwork.
+- Run a production build (`npm run build`) and verify zero TypeScript/lint errors before finishing.
