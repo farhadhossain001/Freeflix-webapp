@@ -1,4 +1,4 @@
-import type { CatalogItem } from '../src/types.ts';
+import type { CatalogItem } from '../src/types.js';
 
 export const VIRALTRY_BASE = 'https://movies.viraltry.com';
 

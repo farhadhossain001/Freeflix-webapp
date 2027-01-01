@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
-import { createApiApp } from './server/app.ts';
+import { createApiApp } from './server/app.js';
 
 const PORT = Number(process.env.PORT || 3000);
 

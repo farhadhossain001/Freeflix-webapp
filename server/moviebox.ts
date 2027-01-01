@@ -7,8 +7,8 @@ import type {
   SeasonInfo,
   SeriesDetailResponse,
   StreamSource,
-} from '../src/types.ts';
-import { captionCache, detailCache, dubCache, streamCache, TTL, catalogCache } from './cache.ts';
+} from '../src/types.js';
+import { captionCache, detailCache, dubCache, streamCache, TTL, catalogCache } from './cache.js';
 import {
   decodeHtmlEntities,
   extractYear,
@@ -16,7 +16,7 @@ import {
   normalizeImageUrl,
   parseRating,
   stripUrlQuery,
-} from './utils.ts';
+} from './utils.js';
 
 export const MOVIEBOX_BASE = 'https://tv.aoneroom.com';
 const SIGN_KEY = '76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O';

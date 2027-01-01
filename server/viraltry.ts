@@ -7,9 +7,9 @@ import type {
   SeasonInfo,
   SeriesDetailResponse,
   SuggestionItem,
-} from '../src/types.ts';
-import { DEFAULT_INDUSTRIES } from '../src/types.ts';
-import { catalogCache, detailCache, TTL } from './cache.ts';
+} from '../src/types.js';
+import { DEFAULT_INDUSTRIES } from '../src/types.js';
+import { catalogCache, detailCache, TTL } from './cache.js';
 import {
   mapMovieBoxItemToCatalog,
   type MovieBoxRawItem,
@@ -18,7 +18,7 @@ import {
   tvPlayInfo,
   tvSearch,
   tvSubjectDetail,
-} from './moviebox.ts';
+} from './moviebox.js';
 import {
   decodeHtmlEntities,
   dedupeAndMergeMultiAudio,
@@ -31,7 +31,7 @@ import {
   normalizeImageUrl,
   parseRating,
   VIRALTRY_BASE,
-} from './utils.ts';
+} from './utils.js';
 
 const PAGE_SIZE = 30;
 const BROWSER_UA =

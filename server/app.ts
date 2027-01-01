@@ -1,8 +1,8 @@
 import express from 'express';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
-import { clearAllCaches } from './cache.ts';
-import { pingMovieBox } from './moviebox.ts';
+import { clearAllCaches } from './cache.js';
+import { pingMovieBox } from './moviebox.js';
 import {
   getFacets,
   getMovies,
@@ -12,8 +12,8 @@ import {
   pingViralTry,
   resetCircuitBreakers,
   resolvePlay,
-} from './viraltry.ts';
-import { srtToVtt, validateProxyUrl } from './utils.ts';
+} from './viraltry.js';
+import { srtToVtt, validateProxyUrl } from './utils.js';
 
 const PROXY_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
