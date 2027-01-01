@@ -8,9 +8,10 @@ interface PosterCardProps {
   item: CatalogItem;
   rank?: number;
   className?: string;
+  priority?: boolean;
 }
 
-export function PosterCard({ item, rank, className }: PosterCardProps) {
+export function PosterCard({ item, rank, className, priority = false }: PosterCardProps) {
   const badge = shortLanguageLabel(item);
   const isMulti = badge === 'Multi Audio';
   const href = getItemHref(item);
@@ -28,6 +29,8 @@ export function PosterCard({ item, rank, className }: PosterCardProps) {
           primaryUrl={item.posterUrl}
           fallbackUrl={item.backdropUrl}
           alt={item.title}
+          priority={priority}
+          imgWidth={360}
           className="w-full h-full"
         />
 

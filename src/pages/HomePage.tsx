@@ -123,49 +123,74 @@ export function HomePage() {
       return;
     }
 
-    if (force) setIsRefreshing(true);
-    else setIsLoadingSections(true);
+    if (force) {
+      api.clearClientCache();
+      setIsRefreshing(true);
+    } else {
+      setIsLoadingSections(true);
+    }
 
-    const [
-      trendingMovies,
-      trendingSeries,
-      bollywood,
-      hollywood,
-      southIndian,
-      anime,
-      newReleases,
-    ] = await Promise.all([
-      fetchWithRetryOnce(async () => (await api.getMovies({ limit: 16, sort: 'trending' })).items),
-      fetchWithRetryOnce(async () => (await api.getSeries({ limit: 16, sort: 'trending' })).items),
-      fetchWithRetryOnce(
-        async () => (await api.getMovies({ limit: 14, industry: 'Bollywood', sort: 'trending' })).items
-      ),
-      fetchWithRetryOnce(
-        async () => (await api.getMovies({ limit: 14, industry: 'Hollywood', sort: 'trending' })).items
-      ),
-      fetchWithRetryOnce(
-        async () => (await api.getMovies({ limit: 14, industry: 'South Indian', sort: 'trending' })).items
-      ),
-      fetchWithRetryOnce(
-        async () => (await api.getMovies({ limit: 14, industry: 'Anime', sort: 'trending' })).items
-      ),
-      fetchWithRetryOnce(async () => (await api.getMovies({ limit: 16, sort: 'new' })).items),
-    ]);
+    const next: TrendingSections = force
+      ? {
+          trendingMovies: [],
+          trendingSeries: [],
+          bollywood: [],
+          hollywood: [],
+          southIndian: [],
+          anime: [],
+          newReleases: [],
+        }
+      : { ...(cachedTrending ?? {
+          trendingMovies: [],
+          trendingSeries: [],
+          bollywood: [],
+          hollywood: [],
+          southIndian: [],
+          anime: [],
+          newReleases: [],
+        }) };
 
-    const next: TrendingSections = {
-      trendingMovies,
-      trendingSeries,
-      bollywood,
-      hollywood,
-      southIndian,
-      anime,
-      newReleases,
+    const updateSlot = <K extends keyof TrendingSections>(key: K, items: TrendingSections[K]) => {
+      if (items.length === 0) return;
+      next[key] = items;
+      setSections((prev) => ({ ...prev, [key]: items }));
+      if (key === 'trendingMovies' || key === 'trendingSeries') {
+        setIsLoadingSections(false);
+      }
+      if (isTrendingComplete(next)) {
+        cachedTrending = { ...next };
+      }
     };
 
+    const tasks: Array<Promise<void>> = [
+      fetchWithRetryOnce(async () => (await api.getMovies({ limit: 16, sort: 'trending' })).items).then((items) =>
+        updateSlot('trendingMovies', items)
+      ),
+      fetchWithRetryOnce(async () => (await api.getSeries({ limit: 16, sort: 'trending' })).items).then((items) =>
+        updateSlot('trendingSeries', items)
+      ),
+      fetchWithRetryOnce(
+        async () => (await api.getMovies({ limit: 14, industry: 'Bollywood', sort: 'trending' })).items
+      ).then((items) => updateSlot('bollywood', items)),
+      fetchWithRetryOnce(
+        async () => (await api.getMovies({ limit: 14, industry: 'Hollywood', sort: 'trending' })).items
+      ).then((items) => updateSlot('hollywood', items)),
+      fetchWithRetryOnce(
+        async () => (await api.getMovies({ limit: 14, industry: 'South Indian', sort: 'trending' })).items
+      ).then((items) => updateSlot('southIndian', items)),
+      fetchWithRetryOnce(
+        async () => (await api.getMovies({ limit: 14, industry: 'Anime', sort: 'trending' })).items
+      ).then((items) => updateSlot('anime', items)),
+      fetchWithRetryOnce(async () => (await api.getMovies({ limit: 16, sort: 'new' })).items).then((items) =>
+        updateSlot('newReleases', items)
+      ),
+    ];
+
+    await Promise.all(tasks);
+
     if (isTrendingComplete(next)) {
-      cachedTrending = next;
+      cachedTrending = { ...next };
     }
-    setSections(next);
     setIsLoadingSections(false);
     setIsRefreshing(false);
   }, []);
@@ -178,6 +203,9 @@ export function HomePage() {
       return;
     }
 
+    if (force) {
+      api.clearClientCache();
+    }
     setIsLoadingTab(true);
     setTabData(null);
 
@@ -379,6 +407,7 @@ export function HomePage() {
                 fallbackUrl={activeHero.posterUrl}
                 alt={activeHero.title}
                 priority={heroIndex === 0}
+                imgWidth={1080}
                 className="w-full h-full"
               />
             ) : (
@@ -464,6 +493,7 @@ export function HomePage() {
                       fallbackUrl={activeHero.backdropUrl}
                       alt={activeHero.title}
                       priority
+                      imgWidth={260}
                       className="w-full h-full"
                     />
                   </div>
@@ -553,25 +583,34 @@ export function HomePage() {
             ) : (
               <>
                 {/* 2. Trending Movies */}
-                <SectionCarousel
-                  title="Trending Movies"
-                  items={displayedTrendingMovies.slice(0, 12)}
-                  ranked
-                  moreTo="/browse?tab=movies&sort=trending"
-                  filterChips={[...TRENDING_MOVIE_CHIPS]}
-                  activeChip={movieFilter}
-                  onSelectChip={(c) => setMovieFilter(c as (typeof TRENDING_MOVIE_CHIPS)[number])}
-                />
+                {displayedTrendingMovies.length > 0 || movieFilter !== 'All' ? (
+                  <SectionCarousel
+                    title="Trending Movies"
+                    items={displayedTrendingMovies.slice(0, 12)}
+                    ranked
+                    priorityCount={4}
+                    moreTo="/browse?tab=movies&sort=trending"
+                    filterChips={[...TRENDING_MOVIE_CHIPS]}
+                    activeChip={movieFilter}
+                    onSelectChip={(c) => setMovieFilter(c as (typeof TRENDING_MOVIE_CHIPS)[number])}
+                  />
+                ) : (
+                  <ShimmerRow />
+                )}
 
                 {/* 3. Trending TV Series */}
-                <SectionCarousel
-                  title="Trending TV Series"
-                  items={displayedTrendingSeries.slice(0, 12)}
-                  moreTo="/browse?tab=series&sort=trending"
-                  filterChips={[...TRENDING_SERIES_CHIPS]}
-                  activeChip={seriesFilter}
-                  onSelectChip={(c) => setSeriesFilter(c as (typeof TRENDING_SERIES_CHIPS)[number])}
-                />
+                {displayedTrendingSeries.length > 0 || seriesFilter !== 'All' ? (
+                  <SectionCarousel
+                    title="Trending TV Series"
+                    items={displayedTrendingSeries.slice(0, 12)}
+                    moreTo="/browse?tab=series&sort=trending"
+                    filterChips={[...TRENDING_SERIES_CHIPS]}
+                    activeChip={seriesFilter}
+                    onSelectChip={(c) => setSeriesFilter(c as (typeof TRENDING_SERIES_CHIPS)[number])}
+                  />
+                ) : (
+                  <ShimmerRow />
+                )}
 
                 {/* 4. Visual Categories Strip */}
                 <section className="space-y-3">
@@ -589,6 +628,7 @@ export function HomePage() {
                           <ResilientPosterImage
                             primaryUrl={cat.imageUrl}
                             alt={cat.label}
+                            imgWidth={320}
                             className="w-full h-full opacity-55 group-hover:opacity-75 group-hover:scale-105 transition-all duration-300"
                           />
                         )}
@@ -738,6 +778,7 @@ interface SectionCarouselProps {
   items: CatalogItem[];
   ranked?: boolean;
   flame?: boolean;
+  priorityCount?: number;
   moreTo?: string;
   onMoreClick?: () => void;
   filterChips?: string[];
@@ -750,6 +791,7 @@ function SectionCarousel({
   items,
   ranked = false,
   flame = false,
+  priorityCount = 0,
   moreTo,
   onMoreClick,
   filterChips,
@@ -814,6 +856,7 @@ function SectionCarousel({
               key={`${item.type}-${item.id}`}
               item={item}
               rank={ranked ? idx + 1 : undefined}
+              priority={idx < priorityCount}
               className="w-[126px] sm:w-[144px] lg:w-[164px] shrink-0 snap-start"
             />
           ))}

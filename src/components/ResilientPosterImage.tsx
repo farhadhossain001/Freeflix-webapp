@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Film } from 'lucide-react';
-import { cn, normalizeImageUrl } from '../lib/utils';
+import { cn, normalizeImageUrl, optimizeImageUrl } from '../lib/utils';
 
 interface ResilientPosterImageProps {
   primaryUrl?: string | null;
@@ -9,6 +9,7 @@ interface ResilientPosterImageProps {
   className?: string;
   priority?: boolean;
   aspectClass?: string;
+  imgWidth?: number;
 }
 
 export function ResilientPosterImage({
@@ -18,34 +19,41 @@ export function ResilientPosterImage({
   className,
   priority = false,
   aspectClass = '',
+  imgWidth = 360,
 }: ResilientPosterImageProps) {
-  const normPrimary = normalizeImageUrl(primaryUrl);
-  const normFallback = normalizeImageUrl(fallbackUrl);
+  const candidates = useMemo(() => {
+    const list: string[] = [];
+    const push = (u: string | null) => {
+      if (u && !list.includes(u)) list.push(u);
+    };
+    const normPrimary = normalizeImageUrl(primaryUrl);
+    const normFallback = normalizeImageUrl(fallbackUrl);
+    if (normPrimary) {
+      push(optimizeImageUrl(normPrimary, imgWidth));
+      push(normPrimary);
+    }
+    if (normFallback && normFallback !== normPrimary) {
+      push(optimizeImageUrl(normFallback, imgWidth));
+      push(normFallback);
+    }
+    return list;
+  }, [primaryUrl, fallbackUrl, imgWidth]);
 
-  const [stage, setStage] = useState<'primary' | 'fallback' | 'placeholder'>(() => {
-    if (normPrimary) return 'primary';
-    if (normFallback) return 'fallback';
-    return 'placeholder';
-  });
+  const [candidateIdx, setCandidateIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const candidatesKey = candidates.join('|');
 
   useEffect(() => {
+    setCandidateIdx(0);
     setLoaded(false);
-    if (normPrimary) setStage('primary');
-    else if (normFallback) setStage('fallback');
-    else setStage('placeholder');
-  }, [normPrimary, normFallback]);
+  }, [candidatesKey]);
 
-  const currentSrc =
-    stage === 'primary' ? normPrimary : stage === 'fallback' ? normFallback : null;
+  const currentSrc = candidateIdx < candidates.length ? candidates[candidateIdx] : null;
+  const stage = currentSrc ? 'image' : 'placeholder';
 
   const handleError = () => {
-    if (stage === 'primary' && normFallback && normFallback !== normPrimary) {
-      setLoaded(false);
-      setStage('fallback');
-    } else {
-      setStage('placeholder');
-    }
+    setLoaded(false);
+    setCandidateIdx((prev) => prev + 1);
   };
 
   if (stage === 'placeholder' || !currentSrc) {

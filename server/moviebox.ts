@@ -91,7 +91,7 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function signedGet<T = Record<string, unknown>>(pathWithQuery: string, timeoutMs = 6000): Promise<T> {
+async function signedGet<T = Record<string, unknown>>(pathWithQuery: string, timeoutMs = 4500): Promise<T> {
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -120,10 +120,11 @@ async function signedGet<T = Record<string, unknown>>(pathWithQuery: string, tim
       return json.data;
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
-      if (attempt === 0) {
+      if (attempt === 0 && lastError.name !== 'AbortError') {
         await sleep(150);
         continue;
       }
+      break;
     } finally {
       clearTimeout(timer);
     }
@@ -215,7 +216,7 @@ export async function tvSearch(
   const data = await signedGet<{
     items?: MovieBoxRawItem[];
     pager?: { hasMore?: boolean };
-  }>(path, 6500);
+  }>(path, 4500);
 
   const result: MovieBoxSearchResult = {
     items: Array.isArray(data.items) ? data.items : [],
@@ -243,7 +244,7 @@ export async function tvDubInfo(subjectId: string): Promise<DubOption[]> {
         lanCode?: string;
         original?: boolean;
       }>;
-    }>(`/wefeed-tv-bff/subject/dub-info?${params.toString()}`, 5000);
+    }>(`/wefeed-tv-bff/subject/dub-info?${params.toString()}`, 4000);
 
     const dubs: DubOption[] = (Array.isArray(data.items) ? data.items : [])
       .map((item) => ({
@@ -273,7 +274,7 @@ export async function tvSubjectGet(subjectId: string): Promise<MovieBoxRawItem |
     const params = new URLSearchParams({ subjectId: sid });
     const data = await signedGet<MovieBoxRawItem & { subject?: MovieBoxRawItem }>(
       `/wefeed-tv-bff/subject/get?${params.toString()}`,
-      5500
+      4000
     );
     const subject = data?.subject ?? data;
     if (!subject || (!subject.subjectId && !subject.title)) return null;
@@ -300,7 +301,7 @@ export async function tvSeasonInfo(subjectId: string): Promise<SeasonInfo[]> {
         maxEp?: number;
         allEp?: number[] | string;
       }>;
-    }>(`/wefeed-tv-bff/subject/season-info?${params.toString()}`, 5500);
+    }>(`/wefeed-tv-bff/subject/season-info?${params.toString()}`, 4000);
 
     const rawSeasons = Array.isArray(data.seasons) ? data.seasons : [];
     const seasons: SeasonInfo[] = rawSeasons
@@ -600,7 +601,7 @@ async function fetchPlayInfoVersion(
   if (typeof se === 'number' && se > 0) params.set('se', String(se));
   if (typeof ep === 'number' && ep > 0) params.set('ep', String(ep));
 
-  const data = await signedGet<RawPlayInfoData>(`${versionPath}?${params.toString()}`, 6500);
+  const data = await signedGet<RawPlayInfoData>(`${versionPath}?${params.toString()}`, 5000);
   return normalizeStreams(data);
 }
 
@@ -715,7 +716,7 @@ export async function tvExtCaptions(subjectId: string, streams: StreamSource[]):
           url?: string;
           format?: string;
         }>;
-      }>(`/wefeed-tv-bff/subject/ext-captions?${params.toString()}`, 5000);
+      }>(`/wefeed-tv-bff/subject/ext-captions?${params.toString()}`, 4000);
 
       const list = Array.isArray(data.extCaptions)
         ? data.extCaptions

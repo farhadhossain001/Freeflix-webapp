@@ -116,6 +116,7 @@ export function SeriesDetailPage() {
           fallbackUrl={detail.posterUrl}
           alt={detail.title}
           priority
+          imgWidth={1080}
           className="w-full h-full"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[#0A0D10]/70 via-[#0A0D10]/25 to-[#0A0D10]" />
@@ -141,6 +142,7 @@ export function SeriesDetailPage() {
               fallbackUrl={detail.backdropUrl}
               alt={detail.title}
               priority
+              imgWidth={320}
               className="w-full h-full"
             />
           </div>
@@ -247,6 +249,7 @@ export function SeriesDetailPage() {
                           primaryUrl={ep.thumbnailUrl || detail.backdropUrl || detail.posterUrl}
                           fallbackUrl={detail.posterUrl}
                           alt={`${detail.title} ${code}`}
+                          imgWidth={320}
                           className="w-full h-full"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-[#0A0D10]/75 via-transparent to-transparent" />

@@ -23,6 +23,27 @@ export function normalizeImageUrl(raw: unknown): string | null {
   }
 }
 
+const OSS_IMAGE_HOSTS = new Set(['pbcdnw.aoneroom.com', 'pbcdn.aoneroom.com']);
+
+export function optimizeImageUrl(raw: unknown, width = 360): string | null {
+  const normalized = normalizeImageUrl(raw);
+  if (!normalized) return null;
+  try {
+    const parsed = new URL(normalized);
+    if (!OSS_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return normalized;
+    }
+    if (parsed.searchParams.has('x-oss-process')) {
+      return normalized;
+    }
+    const safeWidth = Math.max(120, Math.min(1280, Math.round(width)));
+    const sep = parsed.search ? '&' : '?';
+    return `${normalized}${sep}x-oss-process=image/resize,w_${safeWidth}/format,webp/quality,q_78`;
+  } catch {
+    return normalized;
+  }
+}
+
 export function compositeKey(item: Pick<CatalogItem, 'id' | 'type' | 'title'>): string {
   return `${item.type}|${item.id}|${item.title.toLowerCase().trim()}`;
 }

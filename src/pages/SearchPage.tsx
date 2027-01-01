@@ -444,6 +444,7 @@ function CompactMediaRow({ item, rank }: { item: CatalogItem; rank?: number }) {
           primaryUrl={item.posterUrl}
           fallbackUrl={item.backdropUrl}
           alt={item.title}
+          imgWidth={180}
           className="w-full h-full"
         />
         {rank !== undefined && (

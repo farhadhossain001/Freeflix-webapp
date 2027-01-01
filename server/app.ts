@@ -245,6 +245,7 @@ export function createApiApp(): express.Express {
   app.get('/api/facets', async (_req, res) => {
     try {
       const industries = await getFacets();
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
       res.json({ industries });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load facets' });
@@ -259,6 +260,7 @@ export function createApiApp(): express.Express {
       const industry = String(req.query.industry || 'All');
       const sort = String(req.query.sort || 'new');
       const data = await getMovies({ page, limit, query: q, industry, sort });
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
       res.json(data);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load movies' });
@@ -273,6 +275,7 @@ export function createApiApp(): express.Express {
       const industry = String(req.query.industry || 'All');
       const sort = String(req.query.sort || 'new');
       const data = await getSeries({ page, limit, query: q, industry, sort });
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=1800');
       res.json(data);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load series' });
@@ -284,10 +287,12 @@ export function createApiApp(): express.Express {
       const q = String(req.query.q || '').trim();
       const limit = Math.min(25, Math.max(1, Number(req.query.limit || 12) || 12));
       if (!q) {
+        res.setHeader('Cache-Control', 'public, max-age=300');
         res.json({ suggestions: [] });
         return;
       }
       const suggestions = await getSuggestions(q, limit);
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=600');
       res.json({ suggestions });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load suggestions' });
@@ -311,6 +316,7 @@ export function createApiApp(): express.Express {
         res.status(404).json({ error: 'Series not found' });
         return;
       }
+      res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=600, stale-while-revalidate=3600');
       res.json(detail);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load series detail' });
@@ -341,6 +347,10 @@ export function createApiApp(): express.Express {
         title,
         fresh,
       });
+      res.setHeader(
+        'Cache-Control',
+        fresh ? 'no-store' : 'public, max-age=20, s-maxage=30, stale-while-revalidate=15'
+      );
       res.json(payload);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to resolve playable stream' });
@@ -450,6 +460,7 @@ export function createApiApp(): express.Express {
 
   app.get('/api/health', async (_req, res) => {
     const [viraltry, moviebox] = await Promise.all([pingViralTry(), pingMovieBox()]);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: viraltry.ok || moviebox.ok,
       viraltry,

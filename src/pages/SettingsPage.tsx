@@ -96,6 +96,7 @@ export function SettingsPage() {
     } catch {
       // ignore
     }
+    api.clearClientCache();
     await refreshCacheEstimate();
     showToast('Image cache cleared');
   };

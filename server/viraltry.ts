@@ -54,7 +54,7 @@ function shouldTripCircuit(status?: number): boolean {
 async function fetchJsonWithTimeout<T>(
   url: string,
   headers: Record<string, string>,
-  timeoutMs = 3200
+  timeoutMs = 1800
 ): Promise<{ status: number; data: T }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -77,7 +77,7 @@ async function fetchJsonWithTimeout<T>(
 async function fetchTextWithTimeout(
   url: string,
   headers: Record<string, string>,
-  timeoutMs = 3200
+  timeoutMs = 1800
 ): Promise<{ status: number; text: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -269,6 +269,7 @@ export async function getMovies(options: {
   if (cached) return cached;
 
   // 1. Try ViralTry JSON browse API if circuit breaker is closed
+  let skipSsr = false;
   if (Date.now() >= browseDisabledUntilMs) {
     try {
       const params = new URLSearchParams();
@@ -285,12 +286,13 @@ export async function getMovies(options: {
       }>(
         `${VIRALTRY_BASE}/api/catalog/browse?${params.toString()}`,
         { Accept: 'application/json', 'User-Agent': BROWSER_UA },
-        3200
+        1800
       );
 
       if (status < 200 || status >= 300 || !json) {
         if (shouldTripCircuit(status)) {
           browseDisabledUntilMs = Date.now() + 60_000;
+          skipSsr = true;
         }
       } else {
         const list = Array.isArray(json.movies)
@@ -319,11 +321,13 @@ export async function getMovies(options: {
       }
     } catch {
       browseDisabledUntilMs = Date.now() + 60_000;
+      ssrDisabledUntilMs = Date.now() + 45_000;
+      skipSsr = true;
     }
   }
 
-  // 2. Fall back to ViralTry Next.js SSR HTML flight payload
-  if (Date.now() >= ssrDisabledUntilMs) {
+  // 2. Fall back to ViralTry Next.js SSR HTML flight payload (skip if ViralTry just timed out/failed)
+  if (!skipSsr && Date.now() >= ssrDisabledUntilMs) {
     try {
       const params = new URLSearchParams();
       if (query) params.set('q', query);
@@ -334,7 +338,7 @@ export async function getMovies(options: {
       const { status, text: html } = await fetchTextWithTimeout(
         `${VIRALTRY_BASE}/movies?${params.toString()}`,
         { Accept: 'text/html', 'User-Agent': BROWSER_UA },
-        3200
+        1800
       );
 
       if (status < 200 || status >= 300 || !html) {
@@ -400,7 +404,7 @@ async function fetchViralTrySeriesBucket(industry: string, sort: string): Promis
   }>(
     `${VIRALTRY_BASE}/api/catalog/series?${params.toString()}`,
     { Accept: 'application/json', 'User-Agent': BROWSER_UA },
-    3200
+    1800
   );
   if (status < 200 || status >= 300 || !json) {
     if (shouldTripCircuit(status)) {
@@ -501,7 +505,7 @@ export async function getMovieDetail(id: string): Promise<CatalogItem | null> {
     const { status, data: json } = await fetchJsonWithTimeout<{ movie?: RawViralTryItem } & RawViralTryItem>(
       `${VIRALTRY_BASE}/api/catalog/movie/${encodeURIComponent(cleanId)}`,
       { Accept: 'application/json', 'User-Agent': BROWSER_UA },
-      3200
+      1800
     );
     if (status < 200 || status >= 300 || !json) return null;
     const mapped = mapViralTryItem(json.movie ?? json, 'movie');
@@ -523,7 +527,7 @@ export async function getFacets(): Promise<string[]> {
     const { status, data: json } = await fetchJsonWithTimeout<{ industries?: string[] }>(
       `${VIRALTRY_BASE}/api/catalog/facets`,
       { Accept: 'application/json', 'User-Agent': BROWSER_UA },
-      3000
+      1500
     );
     if (status >= 200 && status < 300 && json && Array.isArray(json.industries) && json.industries.length > 0) {
       const list = ['All', ...json.industries.filter((i) => i && i !== 'All')];
@@ -743,7 +747,7 @@ export async function getSeriesDetail(
       const { status, text: html } = await fetchTextWithTimeout(
         `${VIRALTRY_BASE}/series/${encodeURIComponent(cleanId)}`,
         { Accept: 'text/html', 'User-Agent': BROWSER_UA },
-        3200
+        1800
       );
       if (status < 200 || status >= 300 || !html) {
         if (shouldTripCircuit(status)) ssrDisabledUntilMs = Date.now() + 45_000;
